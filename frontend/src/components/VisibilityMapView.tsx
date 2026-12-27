@@ -223,13 +223,14 @@ export const VisibilityMapView: React.FC<VisibilityMapViewProps> = ({
             <span className="rounded-md bg-slate-100 px-2 py-1 font-mono">
               {scan.mode === 'demo' ? 'Demo Simulation' : 'Live API Scan'}
             </span>
-            <a
-              href={api.exportUrl(scan.id, 'csv')}
+            <button
+              type="button"
+              onClick={() => api.downloadExport(scan.id, 'csv')}
               className="inline-flex items-center gap-1 rounded-md border border-hairline px-2.5 py-1 font-medium text-muted hover:bg-slate-50 hover:text-ink"
             >
               <Download className="h-3.5 w-3.5" />
               CSV
-            </a>
+            </button>
           </div>
         </div>
 

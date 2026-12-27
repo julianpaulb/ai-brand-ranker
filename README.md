@@ -1,5 +1,7 @@
 # SignalRank — AI Brand & Product Visibility Tracker
 
+**Live Browser Preview (GitHub Pages):** https://julianpaulb.github.io/ai-brand-ranker/
+
 A standalone, platform-ready web application for measuring how often, how prominently, and how accurately your **brand** and individual **products** rank across the five major AI agents:
 
 - **OpenAI** (Responses API with Web Search)

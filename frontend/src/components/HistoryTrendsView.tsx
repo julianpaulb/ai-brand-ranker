@@ -259,22 +259,24 @@ export const HistoryTrendsView: React.FC<HistoryTrendsViewProps> = ({
                         >
                           Inspect
                         </button>
-                        <a
-                          href={api.exportUrl(sc.id, 'csv')}
+                        <button
+                          type="button"
+                          onClick={() => api.downloadExport(sc.id, 'csv')}
                           className="inline-flex items-center gap-1 rounded-md border border-hairline bg-white px-2 py-1 text-xs text-muted hover:text-ink"
                           title="Export CSV"
                         >
                           <Download className="h-3.5 w-3.5" />
                           CSV
-                        </a>
-                        <a
-                          href={api.exportUrl(sc.id, 'json')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => api.downloadExport(sc.id, 'json')}
                           className="inline-flex items-center gap-1 rounded-md border border-hairline bg-white px-2 py-1 text-xs text-muted hover:text-ink"
                           title="Export JSON"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                           JSON
-                        </a>
+                        </button>
                       </div>
                     </td>
                   </tr>
