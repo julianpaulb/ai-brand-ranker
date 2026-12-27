@@ -49,6 +49,7 @@ from backend.prompt_engine import generate_prompt_matrix
 from backend.providers import (
     ENGINE_META,
     get_configured_providers,
+    is_openrouter_configured,
     run_demo_provider,
     run_live_provider,
 )
@@ -91,13 +92,15 @@ def startup() -> None:
 @app.get("/api/health")
 def health() -> Dict:
     configured = get_configured_providers()
+    or_ready = is_openrouter_configured()
     return {
         "status": "ok",
         "password_protected": bool(APP_PASSWORD),
+        "openrouter_configured": or_ready,
         "review_connectors": {
             "outscraper": bool(os.getenv("OUTSCRAPER_API_KEY", "").strip()),
             "apify": bool(os.getenv("APIFY_API_TOKEN", "").strip()),
-            "ai_search": bool(configured["perplexity"] or configured["openai"]),
+            "ai_search": bool(or_ready or configured["perplexity"] or configured["openai"]),
         },
         "engines": [
             {

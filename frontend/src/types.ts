@@ -63,6 +63,7 @@ export interface EngineInfo {
 export interface HealthResponse {
   status: string;
   password_protected: boolean;
+  openrouter_configured?: boolean;
   engines: EngineInfo[];
 }
 

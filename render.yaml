@@ -6,6 +6,8 @@ services:
     envVars:
       - key: PORT
         value: "8000"
+      - key: OPENROUTER_API_KEY
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: PERPLEXITY_API_KEY

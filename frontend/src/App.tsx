@@ -36,6 +36,7 @@ export default function App() {
 
   const [tab, setTab] = useState<TabId>('map');
   const [enginesInfo, setEnginesInfo] = useState<EngineInfo[]>([]);
+  const [openrouterConfigured, setOpenrouterConfigured] = useState(false);
   const [brands, setBrands] = useState<BrandProfile[]>([]);
   const [activeBrandId, setActiveBrandId] = useState<string>('');
   const [scans, setScans] = useState<ScanListItem[]>([]);
@@ -58,8 +59,11 @@ export default function App() {
   );
 
   const liveConfiguredCount = useMemo(() => {
+    if (openrouterConfigured || Boolean(sessionKeys.openrouter)) {
+      return enginesInfo.length || ALL_ENGINES.length;
+    }
     return enginesInfo.filter((e) => e.configured || Boolean(sessionKeys[e.id])).length;
-  }, [enginesInfo, sessionKeys]);
+  }, [enginesInfo, openrouterConfigured, sessionKeys]);
 
   const loadBrandScans = useCallback(async (brandId: string) => {
     const list = await api.listScans(brandId);
@@ -78,6 +82,7 @@ export default function App() {
     try {
       const [health, brandList] = await Promise.all([api.health(), api.listBrands()]);
       setEnginesInfo(health.engines);
+      setOpenrouterConfigured(Boolean(health.openrouter_configured));
       setBrands(brandList);
       if (brandList.length > 0) {
         const firstId = brandList[0].id;
@@ -469,8 +474,15 @@ export default function App() {
       <ApiKeysModal
         open={keysModalOpen}
         engines={enginesInfo}
+        openrouterConfigured={openrouterConfigured}
         sessionKeys={sessionKeys}
-        onSaveKeys={setSessionKeys}
+        onSaveKeys={(keys) => {
+          setSessionKeys(keys);
+          if (keys.openrouter) {
+            setMode('live');
+            setErrorBanner('');
+          }
+        }}
         onClose={() => setKeysModalOpen(false)}
       />
     </div>

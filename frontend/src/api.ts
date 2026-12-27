@@ -156,7 +156,7 @@ export const api = {
     mode: ScanMode,
     apiKeys?: Record<string, string>
   ): Promise<ReviewReputation> {
-    if (standaloneMode) return browserEngine.syncReviews(brandId, mode);
+    if (standaloneMode) return browserEngine.syncReviews(brandId, mode, apiKeys);
     return request<ReviewReputation>(`/api/brands/${encodeURIComponent(brandId)}/reviews/sync`, {
       method: 'POST',
       body: JSON.stringify({ mode, api_keys: apiKeys }),

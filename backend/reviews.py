@@ -200,12 +200,13 @@ async def _fetch_via_ai_search(
     brand: BrandProfile, runtime_keys: Optional[Dict[str, str]] = None
 ) -> Optional[ReviewReputation]:
     """
-    Use Perplexity Sonar or OpenAI Web Search (if configured) to extract a live snapshot of
-    G2, Capterra, and Trustpilot ratings, review counts, pros, and cons.
+    Use OpenRouter (perplexity/sonar), Perplexity Sonar, or OpenAI Web Search (if configured)
+    to extract a live snapshot of G2, Capterra, and Trustpilot ratings, review counts, pros, and cons.
     """
+    or_key = (runtime_keys or {}).get("openrouter") or os.getenv("OPENROUTER_API_KEY", "").strip()
     pplx_key = (runtime_keys or {}).get("perplexity") or os.getenv("PERPLEXITY_API_KEY", "").strip()
     openai_key = (runtime_keys or {}).get("openai") or os.getenv("OPENAI_API_KEY", "").strip()
-    if not pplx_key and not openai_key:
+    if not or_key and not pplx_key and not openai_key:
         return None
 
     prompt = (
@@ -218,13 +219,33 @@ async def _fetch_via_ai_search(
 
     raw_text = ""
     try:
-        async with httpx.AsyncClient(timeout=35.0) as client:
+        async with httpx.AsyncClient(timeout=40.0) as client:
             if pplx_key:
                 resp = await client.post(
                     "https://api.perplexity.ai/chat/completions",
                     headers={"Authorization": f"Bearer {pplx_key}", "Content-Type": "application/json"},
                     json={
                         "model": os.getenv("PERPLEXITY_MODEL", "sonar"),
+                        "messages": [
+                            {"role": "system", "content": "Return valid JSON only with no markdown fences."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.0,
+                    },
+                )
+                if resp.status_code == 200:
+                    raw_text = resp.json()["choices"][0]["message"]["content"]
+            elif or_key:
+                resp = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {or_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://julianpaulb.github.io/ai-brand-ranker/",
+                        "X-Title": "SignalRank AI Brand Ranker",
+                    },
+                    json={
+                        "model": os.getenv("OPENROUTER_PERPLEXITY_MODEL", "perplexity/sonar"),
                         "messages": [
                             {"role": "system", "content": "Return valid JSON only with no markdown fences."},
                             {"role": "user", "content": prompt},
@@ -294,7 +315,7 @@ async def sync_brand_reviews(
     Sync G2, Capterra, and Trustpilot review snapshots.
     - Demo mode: deterministic realistic brand + competitor benchmarks.
     - Live mode: tries Outscraper (if OUTSCRAPER_API_KEY is set) and/or search-grounded AI extraction
-      (Perplexity / OpenAI Web Search), preserving any manually entered fields.
+      (OpenRouter / Perplexity / OpenAI Web Search), preserving any manually entered fields.
     """
     if mode == "demo":
         return build_demo_reviews(brand)
@@ -316,5 +337,5 @@ async def sync_brand_reviews(
         return ai_rep
 
     raise ValueError(
-        "No live review connector configured. Add OUTSCRAPER_API_KEY, PERPLEXITY_API_KEY, or OPENAI_API_KEY for live sync, or switch to Demo mode."
+        "No live review connector configured. Add OPENROUTER_API_KEY (recommended — 1 key for everything), OUTSCRAPER_API_KEY, PERPLEXITY_API_KEY, or OPENAI_API_KEY, or switch to Demo mode."
     )

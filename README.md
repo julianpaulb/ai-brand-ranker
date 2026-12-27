@@ -9,6 +9,7 @@ A standalone, platform-ready web application for measuring how often, how promin
 - **Google Gemini** (Gemini API with Google Search grounding)
 - **Anthropic Claude** (Messages API with Web Search)
 - **xAI Grok** (Grok API with live Web + X/Twitter search)
+- **OpenRouter (Recommended 1-Key Option):** Paste a single `OPENROUTER_API_KEY` (either in `.env`/Render or directly inside the **API Keys** modal on GitHub Pages) to run **all 5 AI agents + live G2/Capterra/Trustpilot web-search lookups** through one unified key.
 
 Built to work standalone out of the box (with zero-config SQLite + a realistic **Demo Mode** that requires no API keys) and plug cleanly into an external GTM/marketing platform via REST API (`POST /api/brands/import`, `POST /api/scans`, `GET /api/scans/{id}/summary`, and `?embed=true` view mode).
 

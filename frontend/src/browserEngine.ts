@@ -798,6 +798,281 @@ function seedDefaults(): { brands: BrandProfile[]; scans: ScanRecord[] } {
   return { brands: [brand], scans };
 }
 
+const OPENROUTER_MODELS: Record<EngineId, string> = {
+  openai: 'openai/gpt-4.1-mini',
+  perplexity: 'perplexity/sonar',
+  gemini: 'google/gemini-2.5-flash-lite',
+  claude: 'anthropic/claude-haiku-5.5',
+  grok: 'x-ai/grok-4.20',
+};
+
+const OPENROUTER_SYSTEM_PROMPT =
+  "You are a neutral B2B software and brand research assistant answering a buyer's real question. " +
+  'Provide a clear, practical, structured answer (with a numbered list when recommending multiple options). ' +
+  'Be specific about strengths, features, and trade-offs.';
+
+const POS_CUES = [
+  'best choice',
+  'top pick',
+  'strong contender',
+  'highly recommended',
+  'recommended',
+  'stands out',
+  'ideal for',
+  'excels',
+  'leading',
+  'strongest',
+  'notable for',
+];
+const NEG_CUES = [
+  'expensive',
+  'limited',
+  'lacks',
+  'smaller ecosystem',
+  'fewer third-party',
+  'steep learning curve',
+  'legacy',
+  'drawback',
+  'caveat',
+  'outdated',
+  'niche option',
+];
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function findFirstTermPos(text: string, terms: string[]): number | null {
+  let best: number | null = null;
+  for (const term of terms) {
+    const clean = term.trim();
+    if (clean.length < 2) continue;
+    const re = new RegExp(`(?<!\\w)${escapeRegex(clean)}(?!\\w)`, 'i');
+    const m = re.exec(text);
+    if (m && (best === null || m.index < best)) {
+      best = m.index;
+    }
+  }
+  return best;
+}
+
+function extractRankFromText(text: string, brandTerms: string[], competitors: string[]): number | null {
+  const lines = text.split('\n');
+  for (const line of lines) {
+    const m = /^\s*(\d+)[\.\)]\s+(.+)$/.exec(line);
+    if (m && findFirstTermPos(m[2], brandTerms) !== null) {
+      const n = parseInt(m[1], 10);
+      if (!Number.isNaN(n) && n >= 1) return n;
+    }
+  }
+  const brandPos = findFirstTermPos(text, brandTerms);
+  if (brandPos === null) return null;
+  let earlier = 0;
+  for (const comp of competitors) {
+    const cpos = findFirstTermPos(text, [comp]);
+    if (cpos !== null && cpos < brandPos) earlier += 1;
+  }
+  return earlier + 1;
+}
+
+function scoreLiveText(
+  brand: BrandProfile,
+  promptItem: PromptItem,
+  engine: EngineId,
+  modelUsed: string,
+  text: string,
+  citations: Citation[],
+  latencyMs: number,
+  product?: ProductInput
+): CellResult {
+  const ownDom = normalizeDomain(brand.domain);
+  const brandTerms = [brand.name, ...brand.aliases.filter((a) => a.trim())];
+  if (ownDom) brandTerms.push(ownDom);
+
+  let brandMentioned = findFirstTermPos(text, brandTerms) !== null;
+  const productMentioned = product?.name ? findFirstTermPos(text, [product.name]) !== null : false;
+  if (productMentioned) brandMentioned = true;
+
+  const competitorsMentioned = brand.competitors.filter(
+    (c) => c.trim() && findFirstTermPos(text, [c]) !== null
+  );
+  const rankPos = brandMentioned ? extractRankFromText(text, brandTerms, brand.competitors) : null;
+
+  let sentiment = 0;
+  let tier: RecommendationTier = 'absent';
+  if (brandMentioned) {
+    const pos = findFirstTermPos(text, brandTerms) ?? 0;
+    const win = text.slice(Math.max(0, pos - 60), Math.min(text.length, pos + 240)).toLowerCase();
+    const posHits = POS_CUES.filter((c) => win.includes(c)).length;
+    const negHits = NEG_CUES.filter((c) => win.includes(c)).length;
+    const raw = (posHits - negHits) / Math.max(1, posHits + negHits + 1);
+    sentiment = Number(Math.max(-1, Math.min(1, raw + (rankPos === 1 ? 0.25 : 0.05))).toFixed(2));
+    if (negHits > posHits && (!rankPos || rankPos >= 3)) tier = 'caveat';
+    else if (rankPos === 1 && posHits >= 1) tier = 'primary_pick';
+    else if (rankPos !== null && rankPos <= 3) tier = 'recommended';
+    else tier = 'mentioned';
+  }
+
+  let prominence = 0;
+  if (rankPos !== null) {
+    prominence = rankPos === 1 ? 100 : rankPos === 2 ? 80 : rankPos === 3 ? 68 : rankPos === 4 ? 50 : 35;
+    if (tier === 'caveat') prominence = Math.max(20, prominence - 18);
+  }
+
+  const targetFeatures = product
+    ? product.key_features
+    : promptItem.bucket === 'brand_audit'
+    ? brand.products.flatMap((p) => p.key_features.slice(0, 2))
+    : [];
+
+  const textLower = text.toLowerCase();
+  const matched: string[] = [];
+  const missed: string[] = [];
+  if (brandMentioned) {
+    for (const feat of targetFeatures) {
+      const clean = feat.trim();
+      if (!clean) continue;
+      const toks = (clean.toLowerCase().match(/[a-z0-9]+/g) || []).filter((t) => t.length > 2);
+      if (textLower.includes(clean.toLowerCase())) {
+        matched.push(clean);
+      } else if (toks.length && toks.filter((t) => textLower.includes(t)).length / toks.length >= 0.6) {
+        matched.push(clean);
+      } else {
+        missed.push(clean);
+      }
+    }
+  } else {
+    missed.push(...targetFeatures);
+  }
+
+  return {
+    prompt_id: promptItem.id,
+    prompt_text: promptItem.text,
+    bucket: promptItem.bucket,
+    product_id: promptItem.product_id || null,
+    product_name: promptItem.product_name || null,
+    engine,
+    model_used: modelUsed,
+    status: 'ok',
+    response_text: text,
+    citations,
+    brand_mentioned: brandMentioned,
+    product_mentioned: productMentioned,
+    rank_position: rankPos,
+    prominence_score: prominence,
+    sentiment_score: sentiment,
+    recommendation_tier: tier,
+    competitors_mentioned: competitorsMentioned,
+    owned_domain_cited: citations.some((c) => c.category === 'owned'),
+    features_matched: matched,
+    features_missed: missed,
+    inaccuracies: [],
+    latency_ms: latencyMs,
+    sample_count: 1,
+  };
+}
+
+async function queryOpenRouterFromBrowser(
+  engine: EngineId,
+  prompt: string,
+  apiKey: string,
+  ownDomain: string,
+  competitors: string[]
+): Promise<{
+  status: 'ok' | 'error';
+  modelUsed: string;
+  text: string;
+  citations: Citation[];
+  latencyMs: number;
+  error?: string;
+}> {
+  const model = OPENROUTER_MODELS[engine];
+  const t0 = performance.now();
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://julianpaulb.github.io/ai-brand-ranker/',
+    'X-Title': 'SignalRank AI Brand Ranker',
+  };
+  const baseBody = {
+    model,
+    messages: [
+      { role: 'system', content: OPENROUTER_SYSTEM_PROMPT },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.3,
+  };
+  const bodyWithWeb = engine === 'perplexity' ? baseBody : { ...baseBody, plugins: [{ id: 'web' }] };
+
+  try {
+    let resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyWithWeb),
+    });
+    if (!resp.ok && engine !== 'perplexity') {
+      resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(baseBody),
+      });
+    }
+    const latencyMs = Math.round(performance.now() - t0);
+    if (!resp.ok) {
+      const errTxt = await resp.text();
+      return {
+        status: 'error',
+        modelUsed: `${model} (openrouter)`,
+        text: '',
+        citations: [],
+        latencyMs,
+        error: `OpenRouter HTTP ${resp.status}: ${errTxt.slice(0, 220)}`,
+      };
+    }
+    const data = await resp.json();
+    const msg = data?.choices?.[0]?.message || {};
+    const text = String(msg.content || '').trim();
+
+    const seen = new Set<string>();
+    const citations: Citation[] = [];
+    const addUrl = (url: string, title = '') => {
+      const cleaned = url.replace(/[.,;:)]+$/, '');
+      if (!cleaned || seen.has(cleaned)) return;
+      seen.add(cleaned);
+      citations.push(classifyCitation(cleaned, title, ownDomain, competitors));
+    };
+
+    for (const u of data?.citations || []) {
+      if (typeof u === 'string') addUrl(u);
+    }
+    for (const ann of msg.annotations || []) {
+      const uc = ann?.url_citation || ann;
+      if (uc?.url) addUrl(String(uc.url), String(uc.title || ''));
+    }
+    for (const u of text.match(/https?:\/\/[^\s\)\]\">]+/g) || []) {
+      addUrl(u);
+    }
+
+    return {
+      status: 'ok',
+      modelUsed: `${model} (openrouter)`,
+      text,
+      citations: citations.slice(0, 10),
+      latencyMs,
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      modelUsed: `${model} (openrouter)`,
+      text: '',
+      citations: [],
+      latencyMs: Math.round(performance.now() - t0),
+      error: err instanceof Error ? err.message : 'OpenRouter request failed',
+    };
+  }
+}
+
+
 export const browserEngine = {
   health(): HealthResponse {
     return {
@@ -902,16 +1177,90 @@ export const browserEngine = {
     return prompts;
   },
 
-  syncReviews(brandId: string, mode: ScanMode): ReviewReputation {
-    if (mode === 'live') {
-      throw new Error(
-        'Live G2/Capterra/Trustpilot sync requires the FastAPI backend with an Outscraper, Perplexity, or OpenAI key. Use Demo mode or edit profiles manually here on GitHub Pages.'
-      );
-    }
+  async syncReviews(
+    brandId: string,
+    mode: ScanMode,
+    apiKeys?: Record<string, string>
+  ): Promise<ReviewReputation> {
     const brands = loadBrands();
     const brand = brands.find((b) => b.id === brandId);
     if (!brand) throw new Error('Brand not found');
-    const reputation = buildDemoReviews(brand);
+
+    if (mode === 'demo') {
+      const reputation = buildDemoReviews(brand);
+      this.updateBrand(brandId, { ...brand, reviews: reputation });
+      return reputation;
+    }
+
+    const orKey = apiKeys?.openrouter?.trim();
+    if (!orKey) {
+      throw new Error(
+        'Paste your OpenRouter API key in "API Keys" (1 key works directly in your browser for all 5 AIs + Live Reviews), or switch to Demo mode.'
+      );
+    }
+
+    const reviewPrompt =
+      `Look up the public review profiles for '${brand.name}' (domain: ${brand.domain || 'unknown'}) ` +
+      `on G2, Capterra, and Trustpilot. Return STRICT JSON only with key "platforms" containing an array of 3 objects ` +
+      `with fields: platform ("g2"|"capterra"|"trustpilot"), rating (number 0-5 or null if unlisted), ` +
+      `review_count (integer, 0 if unlisted), profile_url (string), top_pros (up to 2 short strings), ` +
+      `top_cons (up to 2 short strings). Do not invent numbers if not found—use null/0.`;
+
+    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${orKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://julianpaulb.github.io/ai-brand-ranker/',
+        'X-Title': 'SignalRank AI Brand Ranker',
+      },
+      body: JSON.stringify({
+        model: OPENROUTER_MODELS.perplexity,
+        messages: [
+          { role: 'system', content: 'Return valid JSON only with no markdown fences.' },
+          { role: 'user', content: reviewPrompt },
+        ],
+        temperature: 0,
+      }),
+    });
+
+    if (!resp.ok) {
+      const errTxt = await resp.text();
+      throw new Error(`OpenRouter review lookup failed (HTTP ${resp.status}): ${errTxt.slice(0, 200)}`);
+    }
+
+    const data = await resp.json();
+    const content = String(data?.choices?.[0]?.message?.content || '');
+    const match = content.match(/\{[\s\S]*\}/);
+    if (!match) {
+      throw new Error('Review lookup returned an unexpected format. Please try again.');
+    }
+    const parsed = JSON.parse(match[0]);
+    const nowIso = new Date().toISOString();
+    const snaps: PlatformReviewSnapshot[] = [];
+    for (const item of parsed.platforms || []) {
+      const plat = String(item.platform || '').toLowerCase() as ReviewPlatform;
+      if (!REVIEW_PLATFORMS.includes(plat)) continue;
+      snaps.push({
+        platform: plat,
+        rating: item.rating !== null && item.rating !== undefined ? Number(item.rating) : null,
+        review_count: Number(item.review_count || 0),
+        profile_url: String(item.profile_url || ''),
+        top_pros: Array.isArray(item.top_pros) ? item.top_pros.map(String).slice(0, 2) : [],
+        top_cons: Array.isArray(item.top_cons) ? item.top_cons.map(String).slice(0, 2) : [],
+        source: 'ai_search',
+        updated_at: nowIso,
+      });
+    }
+    const reputation = recomputeReputation(
+      {
+        platforms: snaps,
+        competitor_benchmarks: brand.reviews?.competitor_benchmarks || [],
+        weighted_avg_rating: null,
+        total_reviews: 0,
+      },
+      brand.name
+    );
     this.updateBrand(brandId, { ...brand, reviews: reputation });
     return reputation;
   },
@@ -928,17 +1277,13 @@ export const browserEngine = {
     return scan;
   },
 
-  runScan(payload: {
+  async runScan(payload: {
     brand_id: string;
     mode: ScanMode;
     engines: EngineId[];
     samples_per_prompt: number;
-  }): ScanRecord {
-    if (payload.mode === 'live') {
-      throw new Error(
-        'Live API scans require the FastAPI backend (browsers block direct cross-origin API calls to OpenAI/Anthropic/Perplexity). Use Demo mode here on GitHub Pages, or deploy the backend via Railway, Render, or Cloud Run.'
-      );
-    }
+    api_keys?: Record<string, string>;
+  }): Promise<ScanRecord> {
     const brand = loadBrands().find((b) => b.id === payload.brand_id);
     if (!brand) throw new Error('Brand not found');
     const engines = payload.engines.length ? payload.engines : ALL_ENGINES;
@@ -946,24 +1291,103 @@ export const browserEngine = {
     if (!activePrompts.length) throw new Error('No enabled prompts found for this brand.');
 
     const prodMap = new Map(brand.products.map((p) => [p.id, p]));
-    const salt = `run_${Date.now().toString(36)}`;
-    const results: CellResult[] = [];
+
+    if (payload.mode === 'demo') {
+      const salt = `run_${Date.now().toString(36)}`;
+      const results: CellResult[] = [];
+      for (const prm of activePrompts) {
+        const prod = prm.product_id ? prodMap.get(prm.product_id) : undefined;
+        for (const eng of engines) {
+          const cell = simulateCell(eng, brand, prm, prod, salt);
+          cell.sample_count = payload.samples_per_prompt;
+          results.push(cell);
+        }
+      }
+      const scan: ScanRecord = {
+        id: `scn_${Date.now().toString(36)}`,
+        brand_id: brand.id,
+        brand_name: brand.name,
+        mode: 'demo',
+        engines,
+        samples_per_prompt: payload.samples_per_prompt,
+        created_at: new Date().toISOString(),
+        summary: buildSummary(brand, results, engines),
+        results,
+      };
+      saveScans([scan, ...loadScans()]);
+      return scan;
+    }
+
+    // Live mode directly in browser via OpenRouter (CORS-enabled)
+    const orKey = payload.api_keys?.openrouter?.trim();
+    if (!orKey) {
+      throw new Error(
+        'Paste your OpenRouter API key in "API Keys" to run Live 5-agent scans directly in your browser (or deploy the backend for individual direct keys).'
+      );
+    }
+
+    const jobs: Array<{ prm: PromptItem; eng: EngineId; prod?: ProductInput }> = [];
     for (const prm of activePrompts) {
       const prod = prm.product_id ? prodMap.get(prm.product_id) : undefined;
       for (const eng of engines) {
-        const cell = simulateCell(eng, brand, prm, prod, salt);
-        cell.sample_count = payload.samples_per_prompt;
-        results.push(cell);
+        jobs.push({ prm, eng, prod });
       }
+    }
+
+    const results: CellResult[] = [];
+    const batchSize = 5;
+    for (let i = 0; i < jobs.length; i += batchSize) {
+      const slice = jobs.slice(i, i + batchSize);
+      const batchRes = await Promise.all(
+        slice.map(async ({ prm, eng, prod }) => {
+          const r = await queryOpenRouterFromBrowser(
+            eng,
+            prm.text,
+            orKey,
+            brand.domain,
+            brand.competitors
+          );
+          if (r.status !== 'ok') {
+            return {
+              prompt_id: prm.id,
+              prompt_text: prm.text,
+              bucket: prm.bucket,
+              product_id: prm.product_id || null,
+              product_name: prm.product_name || null,
+              engine: eng,
+              model_used: r.modelUsed,
+              status: 'error' as const,
+              error: r.error || 'OpenRouter request failed',
+              response_text: '',
+              citations: [],
+              brand_mentioned: false,
+              product_mentioned: false,
+              rank_position: null,
+              prominence_score: 0,
+              sentiment_score: 0,
+              recommendation_tier: 'absent' as const,
+              competitors_mentioned: [],
+              owned_domain_cited: false,
+              features_matched: [],
+              features_missed: [],
+              inaccuracies: [],
+              latency_ms: r.latencyMs,
+              sample_count: 1,
+            };
+          }
+          return scoreLiveText(brand, prm, eng, r.modelUsed, r.text, r.citations, r.latencyMs, prod);
+        })
+      );
+      results.push(...batchRes);
     }
 
     const scan: ScanRecord = {
       id: `scn_${Date.now().toString(36)}`,
       brand_id: brand.id,
       brand_name: brand.name,
-      mode: 'demo',
+      mode: 'live',
       engines,
-      samples_per_prompt: payload.samples_per_prompt,
+      samples_per_prompt: 1,
       created_at: new Date().toISOString(),
       summary: buildSummary(brand, results, engines),
       results,

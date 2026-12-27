@@ -9,7 +9,8 @@ This repository uses a single-service multi-stage `Dockerfile` that builds the R
 | `PORT` | No | Listening port (default `8000`, auto-set by Cloud Run / Railway / Render) |
 | `DATABASE_URL` | No | PostgreSQL connection string for persistent cloud storage (defaults to local SQLite if omitted) |
 | `APP_PASSWORD` | No | Optional shared password sent via `X-App-Password` header |
-| `OPENAI_API_KEY` | Live mode | OpenAI API key (`OPENAI_MODEL` defaults to `gpt-4.1-mini`) |
+| `OPENROUTER_API_KEY` | Recommended (Live) | Single unified key powering **all 5 AI agents + live G2/Capterra/Trustpilot review lookup** via [OpenRouter](https://openrouter.ai/keys) |
+| `OPENAI_API_KEY` | Optional (Live) | Direct OpenAI API key (`OPENAI_MODEL` defaults to `gpt-4.1-mini`) |
 | `PERPLEXITY_API_KEY` | Live mode | Perplexity Sonar API key (`PERPLEXITY_MODEL` defaults to `sonar`) |
 | `GEMINI_API_KEY` | Live mode | Google Gemini API key (`GEMINI_MODEL` defaults to `gemini-2.5-flash`) |
 | `ANTHROPIC_API_KEY` | Live mode | Anthropic Claude API key (`ANTHROPIC_MODEL` defaults to `claude-3-7-sonnet-latest`) |

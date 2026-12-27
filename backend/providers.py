@@ -18,30 +18,40 @@ ENGINE_META: Dict[EngineId, Dict[str, str]] = {
         "env_key": "OPENAI_API_KEY",
         "model_env": "OPENAI_MODEL",
         "default_model": "gpt-4.1-mini",
+        "openrouter_model_env": "OPENROUTER_OPENAI_MODEL",
+        "openrouter_default_model": "openai/gpt-4.1-mini",
     },
     "perplexity": {
         "label": "Perplexity",
         "env_key": "PERPLEXITY_API_KEY",
         "model_env": "PERPLEXITY_MODEL",
         "default_model": "sonar",
+        "openrouter_model_env": "OPENROUTER_PERPLEXITY_MODEL",
+        "openrouter_default_model": "perplexity/sonar",
     },
     "gemini": {
         "label": "Gemini",
         "env_key": "GEMINI_API_KEY",
         "model_env": "GEMINI_MODEL",
         "default_model": "gemini-2.5-flash",
+        "openrouter_model_env": "OPENROUTER_GEMINI_MODEL",
+        "openrouter_default_model": "google/gemini-2.5-flash-lite",
     },
     "claude": {
         "label": "Claude",
         "env_key": "ANTHROPIC_API_KEY",
         "model_env": "ANTHROPIC_MODEL",
         "default_model": "claude-3-7-sonnet-latest",
+        "openrouter_model_env": "OPENROUTER_CLAUDE_MODEL",
+        "openrouter_default_model": "anthropic/claude-haiku-5.5",
     },
     "grok": {
         "label": "Grok",
         "env_key": "XAI_API_KEY",
         "model_env": "XAI_MODEL",
         "default_model": "grok-3-mini",
+        "openrouter_model_env": "OPENROUTER_GROK_MODEL",
+        "openrouter_default_model": "x-ai/grok-4.20",
     },
 }
 
@@ -121,11 +131,22 @@ def extract_urls_from_text(text: str) -> List[str]:
     return deduped
 
 
+def _resolve_openrouter_key(runtime_keys: Optional[Dict[str, str]] = None) -> str:
+    if runtime_keys and runtime_keys.get("openrouter"):
+        return runtime_keys["openrouter"].strip()
+    return os.getenv("OPENROUTER_API_KEY", "").strip()
+
+
+def is_openrouter_configured(runtime_keys: Optional[Dict[str, str]] = None) -> bool:
+    return bool(_resolve_openrouter_key(runtime_keys))
+
+
 def get_configured_providers(runtime_keys: Optional[Dict[str, str]] = None) -> Dict[EngineId, bool]:
+    has_or = is_openrouter_configured(runtime_keys)
     status: Dict[EngineId, bool] = {}
     for eng, meta in ENGINE_META.items():
         key = (runtime_keys or {}).get(eng) or os.getenv(meta["env_key"], "")
-        status[eng] = bool(key and key.strip())
+        status[eng] = bool((key and key.strip()) or has_or)
     return status
 
 
@@ -138,6 +159,90 @@ def _resolve_key(engine: EngineId, runtime_keys: Optional[Dict[str, str]]) -> st
 def _resolve_model(engine: EngineId) -> str:
     meta = ENGINE_META[engine]
     return os.getenv(meta["model_env"], meta["default_model"]).strip() or meta["default_model"]
+
+
+def _resolve_openrouter_model(engine: EngineId) -> str:
+    meta = ENGINE_META[engine]
+    return (
+        os.getenv(meta["openrouter_model_env"], meta["openrouter_default_model"]).strip()
+        or meta["openrouter_default_model"]
+    )
+
+
+async def query_openrouter(
+    engine: EngineId,
+    prompt: str,
+    api_key: str,
+    own_domain: str,
+    competitors: List[str],
+) -> ProviderResponse:
+    """Query any of the 5 AI engines through OpenRouter using one unified API key."""
+    model = _resolve_openrouter_model(engine)
+    t0 = time.perf_counter()
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://julianpaulb.github.io/ai-brand-ranker/",
+        "X-Title": "SignalRank AI Brand Ranker",
+    }
+    base_payload: Dict = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.3,
+    }
+    payload_with_web = (
+        base_payload
+        if engine == "perplexity"
+        else {**base_payload, "plugins": [{"id": "web"}]}
+    )
+
+    async with httpx.AsyncClient(timeout=50.0) as client:
+        resp = await client.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers=headers,
+            json=payload_with_web,
+        )
+        if resp.status_code != 200 and "plugins" in payload_with_web:
+            resp = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=base_payload,
+            )
+        if resp.status_code != 200:
+            return ProviderResponse(
+                engine=engine,
+                model_used=f"{model} (openrouter)",
+                text="",
+                status="error",
+                error=f"OpenRouter HTTP {resp.status_code}: {resp.text[:240]}",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        data = resp.json()
+        choice = (data.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        full_text = str(msg.get("content") or "").strip()
+
+        raw_urls: List[Tuple[str, str]] = []
+        for u in data.get("citations", []) or []:
+            if isinstance(u, str):
+                raw_urls.append((u, ""))
+        for ann in msg.get("annotations", []) or []:
+            if isinstance(ann, dict):
+                uc = ann.get("url_citation") or ann
+                if isinstance(uc, dict) and uc.get("url"):
+                    raw_urls.append((str(uc["url"]), str(uc.get("title") or "")))
+
+        citations = _dedupe_citations(raw_urls, full_text, own_domain, competitors)
+        return ProviderResponse(
+            engine=engine,
+            model_used=f"{model} (openrouter)",
+            text=full_text,
+            citations=citations,
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+        )
 
 
 async def query_openai(
@@ -441,15 +546,17 @@ async def run_live_provider(
     competitors: List[str],
     runtime_keys: Optional[Dict[str, str]] = None,
 ) -> ProviderResponse:
-    api_key = _resolve_key(engine, runtime_keys)
-    if not api_key:
+    direct_key = _resolve_key(engine, runtime_keys)
+    or_key = _resolve_openrouter_key(runtime_keys)
+
+    if not direct_key and not or_key:
         env_name = ENGINE_META[engine]["env_key"]
         return ProviderResponse(
             engine=engine,
             model_used=_resolve_model(engine),
             text="",
             status="skipped",
-            error=f"Missing {env_name}. Add a key in Settings or .env to enable live {ENGINE_META[engine]['label']} queries.",
+            error=f"Missing OPENROUTER_API_KEY or {env_name}. Add a key in API Keys or .env to enable live {ENGINE_META[engine]['label']} queries.",
         )
 
     dispatch = {
@@ -460,11 +567,13 @@ async def run_live_provider(
         "grok": query_grok,
     }
     try:
-        return await dispatch[engine](prompt, api_key, own_domain, competitors)
+        if direct_key:
+            return await dispatch[engine](prompt, direct_key, own_domain, competitors)
+        return await query_openrouter(engine, prompt, or_key, own_domain, competitors)
     except Exception as exc:
         return ProviderResponse(
             engine=engine,
-            model_used=_resolve_model(engine),
+            model_used=_resolve_openrouter_model(engine) if not direct_key else _resolve_model(engine),
             text="",
             status="error",
             error=str(exc),
