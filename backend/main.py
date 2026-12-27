@@ -38,6 +38,8 @@ from backend.models import (
     EngineId,
     PlatformImportPayload,
     PromptItem,
+    ReviewReputation,
+    ReviewSyncRequest,
     ScanCreateRequest,
     ScanListItem,
     ScanRecord,
@@ -50,6 +52,7 @@ from backend.providers import (
     run_demo_provider,
     run_live_provider,
 )
+from backend.reviews import sync_brand_reviews
 from backend.scorer import (
     build_scan_summary,
     enrich_with_llm_judge,
@@ -91,6 +94,11 @@ def health() -> Dict:
     return {
         "status": "ok",
         "password_protected": bool(APP_PASSWORD),
+        "review_connectors": {
+            "outscraper": bool(os.getenv("OUTSCRAPER_API_KEY", "").strip()),
+            "apify": bool(os.getenv("APIFY_API_TOKEN", "").strip()),
+            "ai_search": bool(configured["perplexity"] or configured["openai"]),
+        },
         "engines": [
             {
                 "id": eng,
@@ -163,6 +171,7 @@ def api_import_brand(payload: PlatformImportPayload) -> BrandProfile:
         products=payload.products,
         seed_keywords=payload.seed_keywords or nested.get("seed_keywords") or [],
         prompts=[] if payload.auto_generate_prompts and not payload.prompts else payload.prompts,
+        reviews=payload.reviews,
     )
 
     if brand_create.external_id:
@@ -201,9 +210,45 @@ def api_generate_prompts(brand_id: str, persist: bool = Query(default=True)) -> 
                 products=brand.products,
                 seed_keywords=brand.seed_keywords,
                 prompts=prompts,
+                reviews=brand.reviews,
             ),
         )
     return prompts
+
+
+@app.post(
+    "/api/brands/{brand_id}/reviews/sync",
+    response_model=ReviewReputation,
+    dependencies=[Depends(verify_password)],
+)
+async def api_sync_reviews(brand_id: str, req: ReviewSyncRequest) -> ReviewReputation:
+    brand = get_brand(brand_id)
+    if not brand:
+        raise HTTPException(status_code=404, detail="Brand not found.")
+    try:
+        reputation = await sync_brand_reviews(brand, mode=req.mode, runtime_keys=req.api_keys)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    update_brand(
+        brand_id,
+        BrandCreate(
+            external_id=brand.external_id,
+            name=brand.name,
+            aliases=brand.aliases,
+            domain=brand.domain,
+            category=brand.category,
+            icp=brand.icp,
+            positioning=brand.positioning,
+            region=brand.region,
+            competitors=brand.competitors,
+            products=brand.products,
+            seed_keywords=brand.seed_keywords,
+            prompts=brand.prompts,
+            reviews=reputation,
+        ),
+    )
+    return reputation
 
 
 def _merge_sampled_cells(cells: List[CellResult]) -> CellResult:

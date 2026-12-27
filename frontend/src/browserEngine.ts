@@ -7,15 +7,19 @@ import {
   Citation,
   CitationCategory,
   CitationSourceSummary,
+  CompetitorReviewBenchmark,
   CompetitorShare,
   ENGINE_LABELS,
   EngineId,
   EngineSummary,
   HealthResponse,
+  PlatformReviewSnapshot,
   ProductInput,
   ProductSummary,
   PromptItem,
   RecommendationTier,
+  ReviewPlatform,
+  ReviewReputation,
   ScanListItem,
   ScanMode,
   ScanRecord,
@@ -517,12 +521,166 @@ function buildSummary(brand: BrandProfile, results: CellResult[], engines: Engin
   };
 }
 
+const REVIEW_PLATFORMS: ReviewPlatform[] = ['g2', 'capterra', 'trustpilot'];
+
+function weightedAvg(pairs: Array<[number | null, number]>): number | null {
+  let num = 0;
+  let den = 0;
+  for (const [r, c] of pairs) {
+    if (r !== null && c > 0) {
+      num += r * c;
+      den += c;
+    }
+  }
+  if (den > 0) return Number((num / den).toFixed(2));
+  const valid = pairs.map(([r]) => r).filter((v): v is number => v !== null);
+  return valid.length ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2)) : null;
+}
+
+function recomputeReputation(rep: ReviewReputation, brandName: string): ReviewReputation {
+  const byPlat = new Map<ReviewPlatform, PlatformReviewSnapshot>();
+  for (const p of rep.platforms) byPlat.set(p.platform, p);
+  const platforms: PlatformReviewSnapshot[] = REVIEW_PLATFORMS.map(
+    (plat) =>
+      byPlat.get(plat) || {
+        platform: plat,
+        rating: null,
+        review_count: 0,
+        profile_url: '',
+        top_pros: [],
+        top_cons: [],
+        source: 'manual',
+      }
+  );
+  const totalReviews = platforms.reduce((a, p) => a + (p.review_count || 0), 0);
+  const wAvg = weightedAvg(platforms.map((p) => [p.rating, p.review_count]));
+
+  const g2 = byPlat.get('g2');
+  const cap = byPlat.get('capterra');
+  const tp = byPlat.get('trustpilot');
+
+  const ownBench: CompetitorReviewBenchmark = {
+    name: brandName,
+    is_own_brand: true,
+    g2_rating: g2?.rating ?? null,
+    g2_reviews: g2?.review_count ?? 0,
+    capterra_rating: cap?.rating ?? null,
+    capterra_reviews: cap?.review_count ?? 0,
+    trustpilot_rating: tp?.rating ?? null,
+    trustpilot_reviews: tp?.review_count ?? 0,
+    weighted_avg_rating: wAvg,
+    total_reviews: totalReviews,
+  };
+
+  const others = (rep.competitor_benchmarks || [])
+    .filter((b) => !b.is_own_brand)
+    .map((b) => ({
+      ...b,
+      total_reviews: b.g2_reviews + b.capterra_reviews + b.trustpilot_reviews,
+      weighted_avg_rating: weightedAvg([
+        [b.g2_rating, b.g2_reviews],
+        [b.capterra_rating, b.capterra_reviews],
+        [b.trustpilot_rating, b.trustpilot_reviews],
+      ]),
+    }));
+
+  const benchmarks = [ownBench, ...others].sort(
+    (a, b) => b.total_reviews - a.total_reviews || a.name.localeCompare(b.name)
+  );
+  return {
+    platforms,
+    competitor_benchmarks: benchmarks,
+    weighted_avg_rating: wAvg,
+    total_reviews: totalReviews,
+  };
+}
+
+function buildDemoReviews(brand: BrandCreate | BrandProfile): ReviewReputation {
+  const nowIso = new Date().toISOString();
+  const slug = brand.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'brand';
+  const dom = normalizeDomain(brand.domain) || `${slug}.com`;
+  const r = (k: string) => hashRoll(`${brand.name}|${k}`);
+
+  const featA = brand.products?.[0]?.key_features?.[0] || 'intuitive workflow';
+  const featB = brand.products?.[0]?.key_features?.[1] || 'fast onboarding';
+
+  const platforms: PlatformReviewSnapshot[] = [
+    {
+      platform: 'g2',
+      rating: Number((4.2 + (r('g2_r') % 7) * 0.1).toFixed(1)),
+      review_count: 65 + (r('g2_c') % 190),
+      profile_url: `https://www.g2.com/products/${slug}/reviews`,
+      top_pros: [`Strong ${featA}`, 'Fast time-to-value for mid-market teams'],
+      top_cons: ['Smaller integration marketplace than legacy suites'],
+      source: 'demo',
+      updated_at: nowIso,
+    },
+    {
+      platform: 'capterra',
+      rating: Number((4.1 + (r('cap_r') % 8) * 0.1).toFixed(1)),
+      review_count: 40 + (r('cap_c') % 130),
+      profile_url: `https://www.capterra.com/p/${slug}/reviews/`,
+      top_pros: [`Reliable ${featB}`, 'Clear pricing and responsive support'],
+      top_cons: ['Reporting exports could offer more custom templates'],
+      source: 'demo',
+      updated_at: nowIso,
+    },
+    {
+      platform: 'trustpilot',
+      rating: Number((3.9 + (r('tp_r') % 9) * 0.1).toFixed(1)),
+      review_count: 28 + (r('tp_c') % 95),
+      profile_url: `https://www.trustpilot.com/review/${dom}`,
+      top_pros: ['Helpful onboarding team', 'Transparent billing'],
+      top_cons: ['Occasional learning curve for non-technical users'],
+      source: 'demo',
+      updated_at: nowIso,
+    },
+  ];
+
+  const comps = (brand.competitors?.length ? brand.competitors : ['HubSpot', '6sense', 'Clari']).slice(0, 4);
+  const compBenchmarks: CompetitorReviewBenchmark[] = comps
+    .filter((c) => c.trim())
+    .map((comp) => ({
+      name: comp.trim(),
+      is_own_brand: false,
+      g2_rating: Number((4.1 + (hashRoll(`${comp}|g2`) % 7) * 0.1).toFixed(1)),
+      g2_reviews: 220 + (hashRoll(`${comp}|g2n`) % 95) * 14,
+      capterra_rating: Number((4.0 + (hashRoll(`${comp}|cap`) % 7) * 0.1).toFixed(1)),
+      capterra_reviews: 120 + (hashRoll(`${comp}|capn`) % 85) * 9,
+      trustpilot_rating: Number((3.4 + (hashRoll(`${comp}|tp`) % 13) * 0.1).toFixed(1)),
+      trustpilot_reviews: 60 + (hashRoll(`${comp}|tpn`) % 75) * 6,
+      weighted_avg_rating: null,
+      total_reviews: 0,
+    }));
+
+  return recomputeReputation(
+    {
+      platforms,
+      competitor_benchmarks: compBenchmarks,
+      weighted_avg_rating: null,
+      total_reviews: 0,
+    },
+    brand.name
+  );
+}
+
 function loadBrands(): BrandProfile[] {
   try {
     const raw = localStorage.getItem(BRANDS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        let changed = false;
+        const upgraded = parsed.map((b: BrandProfile) => {
+          if (!b.reviews) {
+            changed = true;
+            return { ...b, reviews: buildDemoReviews(b) };
+          }
+          return b;
+        });
+        if (changed) saveBrands(upgraded);
+        return upgraded;
+      }
     }
   } catch {
     // ignore storage errors
@@ -603,6 +761,7 @@ function seedDefaults(): { brands: BrandProfile[]; scans: ScanRecord[] } {
     ...baseBrand,
     id: 'brd_demo_pulseflow',
     prompts: generatePromptMatrix(baseBrand),
+    reviews: buildDemoReviews(baseBrand),
     created_at: new Date(now - 21 * 86400_000).toISOString(),
     updated_at: new Date(now).toISOString(),
   };
@@ -665,6 +824,9 @@ export const browserEngine = {
       ...payload,
       products,
       prompts: payload.prompts.length ? payload.prompts : generatePromptMatrix({ ...payload, products }),
+      reviews: payload.reviews
+        ? recomputeReputation(payload.reviews, payload.name)
+        : buildDemoReviews({ ...payload, products }),
     };
     const now = new Date().toISOString();
     const created: BrandProfile = {
@@ -682,10 +844,12 @@ export const browserEngine = {
     const existing = brands.find((b) => b.id === brandId);
     if (!existing) throw new Error('Brand not found');
     const products = ensureProductIds(payload.products);
+    const revInput = payload.reviews ?? existing.reviews;
     const updated: BrandProfile = {
       ...payload,
       products,
       prompts: payload.prompts.length ? payload.prompts : generatePromptMatrix({ ...payload, products }),
+      reviews: revInput ? recomputeReputation(revInput, payload.name) : null,
       id: existing.id,
       created_at: existing.created_at,
       updated_at: new Date().toISOString(),
@@ -719,6 +883,7 @@ export const browserEngine = {
       products: ensureProductIds(products),
       seed_keywords: (raw.seed_keywords || nested.seed_keywords || []) as string[],
       prompts: Array.isArray(raw.prompts) ? (raw.prompts as PromptItem[]) : [],
+      reviews: (raw.reviews as ReviewReputation | undefined) || null,
     };
     const brands = loadBrands();
     if (payload.external_id) {
@@ -735,6 +900,20 @@ export const browserEngine = {
     const prompts = generatePromptMatrix(brand);
     this.updateBrand(brandId, { ...brand, prompts });
     return prompts;
+  },
+
+  syncReviews(brandId: string, mode: ScanMode): ReviewReputation {
+    if (mode === 'live') {
+      throw new Error(
+        'Live G2/Capterra/Trustpilot sync requires the FastAPI backend with an Outscraper, Perplexity, or OpenAI key. Use Demo mode or edit profiles manually here on GitHub Pages.'
+      );
+    }
+    const brands = loadBrands();
+    const brand = brands.find((b) => b.id === brandId);
+    if (!brand) throw new Error('Brand not found');
+    const reputation = buildDemoReviews(brand);
+    this.updateBrand(brandId, { ...brand, reviews: reputation });
+    return reputation;
   },
 
   listScans(brandId?: string): ScanListItem[] {

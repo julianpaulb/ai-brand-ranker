@@ -11,6 +11,7 @@ import {
   ScanRecord,
 } from '../types';
 import { api } from '../api';
+import { ReviewReputationPanel } from './ReviewReputationPanel';
 
 interface VisibilityMapViewProps {
   brand: BrandProfile;
@@ -18,6 +19,9 @@ interface VisibilityMapViewProps {
   onSelectCell: (cell: CellResult) => void;
   onRunScan: () => void;
   scanning: boolean;
+  syncingReviews: boolean;
+  onSyncReviews: () => void;
+  onEditReviews: () => void;
 }
 
 function getCellStyle(cell?: CellResult): { label: string; sub?: string; cls: string } {
@@ -67,6 +71,9 @@ export const VisibilityMapView: React.FC<VisibilityMapViewProps> = ({
   onSelectCell,
   onRunScan,
   scanning,
+  syncingReviews,
+  onSyncReviews,
+  onEditReviews,
 }) => {
   const [bucketFilter, setBucketFilter] = useState<string>('all');
   const [productFilter, setProductFilter] = useState<string>('all');
@@ -417,6 +424,15 @@ export const VisibilityMapView: React.FC<VisibilityMapViewProps> = ({
           </table>
         </div>
       </section>
+
+      {/* Review Reputation Overview (G2, Capterra, Trustpilot) */}
+      <ReviewReputationPanel
+        brand={brand}
+        reviews={brand.reviews}
+        syncing={syncingReviews}
+        onSyncReviews={onSyncReviews}
+        onEditReviews={onEditReviews}
+      />
 
       {/* Bottom Split: Competitor Share of Voice + Top Cited Domains */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

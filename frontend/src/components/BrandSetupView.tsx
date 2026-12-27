@@ -13,9 +13,11 @@ import {
   BUCKET_LABELS,
   BrandCreate,
   BrandProfile,
+  PlatformReviewSnapshot,
   ProductInput,
   PromptBucket,
   PromptItem,
+  ReviewPlatform,
 } from '../types';
 
 interface BrandSetupViewProps {
@@ -25,6 +27,24 @@ interface BrandSetupViewProps {
   onImportJson: (payload: Record<string, unknown>) => Promise<void>;
   onDeleteBrand: (brandId: string) => Promise<void>;
   canDelete: boolean;
+}
+
+const DEFAULT_REVIEW_PLATFORMS: PlatformReviewSnapshot[] = [
+  { platform: 'g2', rating: null, review_count: 0, profile_url: '', top_pros: [], top_cons: [], source: 'manual' },
+  { platform: 'capterra', rating: null, review_count: 0, profile_url: '', top_pros: [], top_cons: [], source: 'manual' },
+  { platform: 'trustpilot', rating: null, review_count: 0, profile_url: '', top_pros: [], top_cons: [], source: 'manual' },
+];
+
+const REVIEW_PLATFORM_NAMES: Record<ReviewPlatform, string> = {
+  g2: 'G2',
+  capterra: 'Capterra',
+  trustpilot: 'Trustpilot',
+};
+
+function mergeReviewPlatforms(existing?: PlatformReviewSnapshot[]): PlatformReviewSnapshot[] {
+  const byPlat = new Map<ReviewPlatform, PlatformReviewSnapshot>();
+  (existing || []).forEach((p) => byPlat.set(p.platform, p));
+  return DEFAULT_REVIEW_PLATFORMS.map((def) => byPlat.get(def.platform) || { ...def });
 }
 
 const SAMPLE_PLATFORM_JSON = JSON.stringify(
@@ -51,6 +71,37 @@ const SAMPLE_PLATFORM_JSON = JSON.stringify(
       },
     ],
     seed_keywords: ['GTM planning software', 'bowtie revenue model'],
+    reviews: {
+      platforms: [
+        {
+          platform: 'g2',
+          rating: 4.6,
+          review_count: 148,
+          profile_url: 'https://www.g2.com/products/acme-growth/reviews',
+          top_pros: ['Fast bowtie setup', 'Clear ROI dashboards'],
+          top_cons: ['Fewer legacy ERP integrations'],
+          source: 'manual',
+        },
+        {
+          platform: 'capterra',
+          rating: 4.5,
+          review_count: 82,
+          profile_url: 'https://www.capterra.com/p/acme-growth/reviews/',
+          top_pros: ['Responsive onboarding'],
+          top_cons: ['Custom report exports limited'],
+          source: 'manual',
+        },
+        {
+          platform: 'trustpilot',
+          rating: 4.4,
+          review_count: 54,
+          profile_url: 'https://www.trustpilot.com/review/acmegrowth.io',
+          top_pros: ['Transparent pricing'],
+          top_cons: ['Steep learning curve at first'],
+          source: 'manual',
+        },
+      ],
+    },
   },
   null,
   2
@@ -82,6 +133,9 @@ export const BrandSetupView: React.FC<BrandSetupViewProps> = ({
   const [seedKeywords, setSeedKeywords] = useState(brand.seed_keywords.join(', '));
   const [products, setProducts] = useState<ProductInput[]>(brand.products);
   const [prompts, setPrompts] = useState<PromptItem[]>(brand.prompts);
+  const [reviewPlatforms, setReviewPlatforms] = useState<PlatformReviewSnapshot[]>(
+    mergeReviewPlatforms(brand.reviews?.platforms)
+  );
 
   const [newPromptText, setNewPromptText] = useState('');
   const [newPromptBucket, setNewPromptBucket] = useState<PromptBucket>('category_discovery');
@@ -108,7 +162,14 @@ export const BrandSetupView: React.FC<BrandSetupViewProps> = ({
     setSeedKeywords(brand.seed_keywords.join(', '));
     setProducts(brand.products);
     setPrompts(brand.prompts);
+    setReviewPlatforms(mergeReviewPlatforms(brand.reviews?.platforms));
   }, [brand]);
+
+  const updateReviewPlatform = (plat: ReviewPlatform, patch: Partial<PlatformReviewSnapshot>) => {
+    setReviewPlatforms((prev) =>
+      prev.map((item) => (item.platform === plat ? { ...item, ...patch, source: 'manual' } : item))
+    );
+  };
 
   const buildPayload = (): BrandCreate => ({
     external_id: brand.external_id,
@@ -123,6 +184,12 @@ export const BrandSetupView: React.FC<BrandSetupViewProps> = ({
     seed_keywords: parseList(seedKeywords),
     products,
     prompts,
+    reviews: {
+      platforms: reviewPlatforms,
+      competitor_benchmarks: brand.reviews?.competitor_benchmarks || [],
+      weighted_avg_rating: brand.reviews?.weighted_avg_rating ?? null,
+      total_reviews: brand.reviews?.total_reviews ?? 0,
+    },
   });
 
   const handleSave = async () => {
@@ -603,6 +670,97 @@ export const BrandSetupView: React.FC<BrandSetupViewProps> = ({
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Review Profiles Editor (G2, Capterra, Trustpilot) */}
+      <section className="rounded-xl border border-hairline bg-white p-5 shadow-card">
+        <div>
+          <h3 className="text-sm font-semibold text-ink">
+            4. Third-Party Review Profiles (G2 · Capterra · Trustpilot)
+          </h3>
+          <p className="text-xs text-subtle">
+            Maintain your public review ratings, review counts, and themes manually, import them via
+            Platform JSON, or refresh automatically via the Sync Reviews button on the overview.
+          </p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {reviewPlatforms.map((rp) => (
+            <div key={rp.platform} className="rounded-xl border border-hairline bg-[#FAFBFD] p-4 space-y-3">
+              <div className="font-semibold text-sm text-ink">
+                {REVIEW_PLATFORM_NAMES[rp.platform]}
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block">
+                  <span className="text-[11px] font-medium text-muted">Rating (0–5)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    value={rp.rating ?? ''}
+                    onChange={(e) =>
+                      updateReviewPlatform(rp.platform, {
+                        rating: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="4.6"
+                    className="mt-1 w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 font-mono text-xs text-ink focus:border-slate-400 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-medium text-muted">Reviews</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={rp.review_count}
+                    onChange={(e) =>
+                      updateReviewPlatform(rp.platform, {
+                        review_count: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 font-mono text-xs text-ink focus:border-slate-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+              <label className="block">
+                <span className="text-[11px] font-medium text-muted">Profile URL</span>
+                <input
+                  type="url"
+                  value={rp.profile_url}
+                  onChange={(e) =>
+                    updateReviewPlatform(rp.platform, { profile_url: e.target.value })
+                  }
+                  placeholder="https://..."
+                  className="mt-1 w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 font-mono text-xs text-ink focus:border-slate-400 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-medium text-muted">Top Pros (comma-separated)</span>
+                <input
+                  type="text"
+                  value={rp.top_pros.join(', ')}
+                  onChange={(e) =>
+                    updateReviewPlatform(rp.platform, { top_pros: parseList(e.target.value) })
+                  }
+                  className="mt-1 w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink focus:border-slate-400 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-medium text-muted">Top Cons (comma-separated)</span>
+                <input
+                  type="text"
+                  value={rp.top_cons.join(', ')}
+                  onChange={(e) =>
+                    updateReviewPlatform(rp.platform, { top_cons: parseList(e.target.value) })
+                  }
+                  className="mt-1 w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink focus:border-slate-400 focus:outline-none"
+                />
+              </label>
             </div>
           ))}
         </div>

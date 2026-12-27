@@ -22,7 +22,8 @@ Built to work standalone out of the box (with zero-config SQLite + a realistic *
 4. **Average Rank & Prominence:** Extracts 1st / Top-3 / Listed positions across AI recommendations.
 5. **Citation Rate & Source Mix:** Tracks whether agents cite your **owned domain** vs. review sites (G2, Capterra), communities (Reddit, X), editorial guides, or competitors.
 6. **Product Feature Recall & Accuracy Flags:** Compares what each AI agent claims your product does against your ground-truth product catalog to uncover feature blind spots and outdated framing.
-7. **AI Crawler & Bot Readiness:** Live domain checker for `robots.txt` (`GPTBot`, `OAI-SearchBot`, `PerplexityBot`, `ClaudeBot`, `Google-Extended`, `GrokBot`), `/llms.txt`, and JSON-LD schema.
+7. **Review Reputation (G2 · Capterra · Trustpilot):** Tracks star ratings, review volume, top pros/cons, and competitor review benchmarks alongside AI visibility (via manual/JSON input, Demo mode, Outscraper, or search-grounded AI lookup).
+8. **AI Crawler & Bot Readiness:** Live domain checker for `robots.txt` (`GPTBot`, `OAI-SearchBot`, `PerplexityBot`, `ClaudeBot`, `Google-Extended`, `GrokBot`), `/llms.txt`, and JSON-LD schema.
 
 ---
 

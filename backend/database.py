@@ -18,6 +18,7 @@ from backend.models import (
 )
 from backend.prompt_engine import ensure_product_ids, generate_prompt_matrix
 from backend.providers import run_demo_provider
+from backend.reviews import build_demo_reviews, recompute_reputation_totals
 from backend.scorer import build_scan_summary, score_response_deterministic
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
@@ -92,6 +93,10 @@ def _normalize_brand_create(data: BrandCreate) -> BrandCreate:
     normalized = data.model_copy(update={"products": products})
     if not normalized.prompts:
         normalized = normalized.model_copy(update={"prompts": generate_prompt_matrix(normalized)})
+    if normalized.reviews is not None:
+        normalized = normalized.model_copy(
+            update={"reviews": recompute_reputation_totals(normalized.reviews, normalized.name)}
+        )
     return normalized
 
 
@@ -338,6 +343,29 @@ def seed_demo_data_if_empty() -> None:
             ],
         )
     )
+
+    # Seed realistic G2 / Capterra / Trustpilot review footprint for PulseFlow
+    demo_reviews = build_demo_reviews(sample_brand)
+    updated_sample = update_brand(
+        sample_brand.id,
+        BrandCreate(
+            external_id=sample_brand.external_id,
+            name=sample_brand.name,
+            aliases=sample_brand.aliases,
+            domain=sample_brand.domain,
+            category=sample_brand.category,
+            icp=sample_brand.icp,
+            positioning=sample_brand.positioning,
+            region=sample_brand.region,
+            competitors=sample_brand.competitors,
+            seed_keywords=sample_brand.seed_keywords,
+            products=sample_brand.products,
+            prompts=sample_brand.prompts,
+            reviews=demo_reviews,
+        ),
+    )
+    if updated_sample:
+        sample_brand = updated_sample
 
     # Seed 3 snapshots over the past 3 weeks so History & Trends renders immediately
     prod_map = {p.id: p for p in sample_brand.products}

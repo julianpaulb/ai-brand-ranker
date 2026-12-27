@@ -7,6 +7,7 @@ import {
   EngineId,
   HealthResponse,
   PromptItem,
+  ReviewReputation,
   ScanListItem,
   ScanMode,
   ScanRecord,
@@ -147,6 +148,18 @@ export const api = {
     return request<BotAuditResult>('/api/bot-audit', {
       method: 'POST',
       body: JSON.stringify({ domain, brand_id: brandId }),
+    });
+  },
+
+  async syncReviews(
+    brandId: string,
+    mode: ScanMode,
+    apiKeys?: Record<string, string>
+  ): Promise<ReviewReputation> {
+    if (standaloneMode) return browserEngine.syncReviews(brandId, mode);
+    return request<ReviewReputation>(`/api/brands/${encodeURIComponent(brandId)}/reviews/sync`, {
+      method: 'POST',
+      body: JSON.stringify({ mode, api_keys: apiKeys }),
     });
   },
 

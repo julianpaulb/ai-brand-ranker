@@ -18,6 +18,39 @@ export type CitationCategory =
   | 'editorial'
   | 'competitor'
   | 'other';
+export type ReviewPlatform = 'g2' | 'capterra' | 'trustpilot';
+export type ReviewSource = 'manual' | 'outscraper' | 'apify' | 'ai_search' | 'demo';
+
+export interface PlatformReviewSnapshot {
+  platform: ReviewPlatform;
+  rating: number | null;
+  review_count: number;
+  profile_url: string;
+  top_pros: string[];
+  top_cons: string[];
+  source: ReviewSource;
+  updated_at?: string | null;
+}
+
+export interface CompetitorReviewBenchmark {
+  name: string;
+  is_own_brand: boolean;
+  g2_rating: number | null;
+  g2_reviews: number;
+  capterra_rating: number | null;
+  capterra_reviews: number;
+  trustpilot_rating: number | null;
+  trustpilot_reviews: number;
+  weighted_avg_rating: number | null;
+  total_reviews: number;
+}
+
+export interface ReviewReputation {
+  platforms: PlatformReviewSnapshot[];
+  competitor_benchmarks: CompetitorReviewBenchmark[];
+  weighted_avg_rating: number | null;
+  total_reviews: number;
+}
 
 export interface EngineInfo {
   id: EngineId;
@@ -68,6 +101,7 @@ export interface BrandCreate {
   products: ProductInput[];
   seed_keywords: string[];
   prompts: PromptItem[];
+  reviews?: ReviewReputation | null;
 }
 
 export interface BrandProfile extends BrandCreate {

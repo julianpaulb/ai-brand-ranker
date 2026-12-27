@@ -14,9 +14,47 @@ RecommendationTier = Literal[
     "absent",
 ]
 CitationCategory = Literal["owned", "review_site", "community", "editorial", "competitor", "other"]
+ReviewPlatform = Literal["g2", "capterra", "trustpilot"]
+ReviewSource = Literal["manual", "outscraper", "apify", "ai_search", "demo"]
 
 
 ALL_ENGINES: List[EngineId] = ["openai", "perplexity", "gemini", "claude", "grok"]
+
+
+class PlatformReviewSnapshot(BaseModel):
+    platform: ReviewPlatform
+    rating: Optional[float] = Field(default=None, ge=0.0, le=5.0)
+    review_count: int = Field(default=0, ge=0)
+    profile_url: str = ""
+    top_pros: List[str] = Field(default_factory=list)
+    top_cons: List[str] = Field(default_factory=list)
+    source: ReviewSource = "manual"
+    updated_at: Optional[str] = None
+
+
+class CompetitorReviewBenchmark(BaseModel):
+    name: str
+    is_own_brand: bool = False
+    g2_rating: Optional[float] = None
+    g2_reviews: int = 0
+    capterra_rating: Optional[float] = None
+    capterra_reviews: int = 0
+    trustpilot_rating: Optional[float] = None
+    trustpilot_reviews: int = 0
+    weighted_avg_rating: Optional[float] = None
+    total_reviews: int = 0
+
+
+class ReviewReputation(BaseModel):
+    platforms: List[PlatformReviewSnapshot] = Field(default_factory=list)
+    competitor_benchmarks: List[CompetitorReviewBenchmark] = Field(default_factory=list)
+    weighted_avg_rating: Optional[float] = None
+    total_reviews: int = 0
+
+
+class ReviewSyncRequest(BaseModel):
+    mode: ScanMode = "demo"
+    api_keys: Optional[Dict[str, str]] = None
 
 
 class ProductInput(BaseModel):
@@ -57,6 +95,7 @@ class BrandCreate(BaseModel):
     products: List[ProductInput] = Field(default_factory=list)
     seed_keywords: List[str] = Field(default_factory=list)
     prompts: List[PromptItem] = Field(default_factory=list)
+    reviews: Optional[ReviewReputation] = None
 
 
 class BrandProfile(BrandCreate):
@@ -81,6 +120,7 @@ class PlatformImportPayload(BaseModel):
     products: List[ProductInput] = Field(default_factory=list)
     seed_keywords: List[str] = Field(default_factory=list)
     prompts: List[PromptItem] = Field(default_factory=list)
+    reviews: Optional[ReviewReputation] = None
     auto_generate_prompts: bool = True
 
 

@@ -49,6 +49,7 @@ export default function App() {
   const [selectedCell, setSelectedCell] = useState<CellResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [syncingReviews, setSyncingReviews] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string>('');
 
   const activeBrand = useMemo(
@@ -208,6 +209,26 @@ export default function App() {
     const full = await api.getScan(scanId);
     setActiveScan(full);
     setTab('map');
+  };
+
+  const handleSyncReviews = async () => {
+    if (!activeBrand) return;
+    setSyncingReviews(true);
+    setErrorBanner('');
+    try {
+      const reviews = await api.syncReviews(
+        activeBrand.id,
+        mode,
+        Object.keys(sessionKeys).length ? sessionKeys : undefined
+      );
+      setBrands((prev) =>
+        prev.map((b) => (b.id === activeBrand.id ? { ...b, reviews } : b))
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to sync reviews.');
+    } finally {
+      setSyncingReviews(false);
+    }
   };
 
   return (
@@ -406,6 +427,12 @@ export default function App() {
                 onSelectCell={setSelectedCell}
                 onRunScan={handleRunScan}
                 scanning={scanning}
+                syncingReviews={syncingReviews}
+                onSyncReviews={handleSyncReviews}
+                onEditReviews={() => {
+                  setTab('setup');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
               />
             )}
             {tab === 'products' && <ProductCoverageView brand={activeBrand} scan={activeScan} />}
